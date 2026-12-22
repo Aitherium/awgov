@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1",
+  "name": "awgov",
+  "description": "One policy decision for every agent tool call -- allow, deny with the lane to use, or needs-owner.",
+  "url": "https://aitherium.github.io/awgov/",
+  "repository": "https://github.com/Aitherium/awgov",
+  "kind": "tool",
+  "status": "public",
+  "adopt": "Run one command through the decision point and read back allow, deny with the lane to use instead, or needs-owner with the reason.",
+  "pairs_with": [
+    "awbac",
+    "awpermit",
+    "awdit",
+    "awdk",
+    "awdecide",
+    "awrun",
+    "awrise"
+  ],
+  "includes": []
+}

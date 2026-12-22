@@ -1,0 +1,38 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:8369/pdp?mode=shadow",
+            "timeout": 3,
+            "headers": {
+              "X-Hookd": "1",
+              "X-Project-Dir": "$CLAUDE_PROJECT_DIR"
+            },
+            "allowedEnvVars": ["CLAUDE_PROJECT_DIR"]
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:8369/pdp?mode=shadow",
+            "timeout": 3,
+            "headers": {
+              "X-Hookd": "1",
+              "X-Project-Dir": "$CLAUDE_PROJECT_DIR"
+            },
+            "allowedEnvVars": ["CLAUDE_PROJECT_DIR"]
+          }
+        ]
+      }
+    ]
+  }
+}

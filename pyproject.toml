@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "awgov"
+version = "0.1.8"
+description = "The platform's Policy Decision Point for agent tool calls -- allow, deny plus the lane to use instead, or needs-owner."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = ["awbac", "PyYAML>=6"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0", "awdecide"]
+
+[project.scripts]
+awgov = "awgov.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Aitherium/awgov"
+Documentation = "https://github.com/Aitherium/awgov#readme"
+Repository = "https://github.com/Aitherium/awgov.git"
+Issues = "https://github.com/Aitherium/awgov/issues"
+
+[tool.setuptools]
+packages = ["awgov"]
