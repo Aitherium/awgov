@@ -1,0 +1,35 @@
+# awgov
+
+> One policy decision for every agent tool call -- allow, deny with the lane to use, or needs-owner.
+
+An agent host's own permission prompt and a platform's governance end up as two authorities, and the weaker one wins: the operator answers a dialog the platform never saw, while the platform's rules sit in a document nothing enforces. What a denial cannot say is WHY, and an approval leaves no signed record that it happened.
+
+## Install
+
+```
+pip install awgov
+```
+
+## Use it in 30 seconds
+
+Run one command through the decision point and read back allow, deny with the lane to use instead, or needs-owner with the reason.
+
+## Composes with
+
+- [awbac](https://aitherium.github.io/awbac/) — Role-based access control that fails closed and explains itself.
+- [awpermit](https://aitherium.github.io/awpermit/) — Let an agent through your door with a scope, a spend cap, and someone accountable.
+- [awdit](https://aitherium.github.io/awdit/) — An append-only audit trail whose gaps are DETECTABLE.
+- [awdk](https://aitherium.github.io/awdk/) — Build AI agent fleets — 3 lines, any backend, local or cloud.
+- [awdecide](https://aitherium.github.io/awdecide/) — One typed-decision contract -- choice / score / bool with a probability -- over a ladder of backends you already run (rules, tiny local models, an LLM's logprobs), fail-closed, with a Brier ledger that resolves every decision against its outcome.
+- [awrun](https://aitherium.github.io/awrun/) — A priority-aware queue and dispatcher for agentic runs and ad-hoc CI builds. It also judges whether the runner pool is big enough for the queue it is draining, and can ask a host to grow it -- reserving capacity is zero-sum, so a saturated pool needs more of it, not a different share of it.
+- [awrise](https://aitherium.github.io/awrise/) — Wake an agent on a schedule, let it do one thing, and put it back to sleep.
+
+## Where it lives
+
+- Repo: https://github.com/Aitherium/awgov
+- Docs: https://aitherium.github.io/awgov/
+- Manifest (keys + the one-line adoption story): https://aitherium.github.io/awgov/aither-manifest.json
+
+This repository is mirrored from the AitherOS monorepo by `.github/workflows/sync-awgov.yml`; hand edits made here are overwritten on the next sync — change the source instead.
+
+Everything Aitherium, in one file for agents: https://aitherium.com/llms.txt
