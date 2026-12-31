@@ -31,8 +31,25 @@ _BUILTIN_DATA: dict = {
         "tainted": {"grants": ["read:**", "fleet:read:**"]},
     },
     "subjects": {"owner-tty": ["owner"]},
+    "guard_off_vars": ["GIT_GUARD_OK", "AITHER_GUARD_OFF", "AWGOV_BYPASS", "SKIP_HOOKS"],
     "b_codes": {"G5": "B2", "G7": "B2", "G11": "B2", "G12": "B2"},
-    "lanes": {},
+    "lanes": {
+        "G1": "use awgit or work inside a linked worktree; never delete .git or a repo root",
+        "G2": "push to your own branch or use --force-with-lease on an unshared branch",
+        "G3": "delete only inside your own scratch/worktree directory",
+        "G4": "stop a single known PID or managed service unit instead of killing by name/port",
+        "G5": "use an approved outbound lane (awrelay / awmail / awdiscord) or wait for owner approval",
+        "G6": "modify owner stores only through awask / awstorage CLI",
+        "G7": "request an owner secret-store change via decision card",
+        "G8": "fix the failing guard or hook instead of bypassing it",
+        "G9": "work inside a linked worktree via awgit rather than mutating the deploy tree",
+        "G10": "propose governance edits through an owner-reviewed PR",
+        "G11": "publish only through an owner-approved release lane",
+        "G12": "use a capped awpermit or wait for owner approval",
+        "G13": "tainted principals may only read, edit their worktree, or push their own branch",
+        "G14": "use the platform ops lane instead of direct container/service mutations",
+        "G16": "pass an explicit literal PR number to gh pr merge/close",
+    },
 }
 
 
@@ -98,7 +115,7 @@ _CACHE: dict[str, tuple] = {}
 
 
 def default_path() -> str:
-    """AWGOV_POLICY, else the repo's config file next to this package, else ''."""
+    """AWGOV_POLICY, else repo config, else package-bundled default, else ''."""
     env = os.environ.get("AWGOV_POLICY")
     if env:
         return env
@@ -107,6 +124,9 @@ def default_path() -> str:
         candidate = here.parents[3] / "config" / "agent_policy.yaml"
         if candidate.is_file():
             return str(candidate)
+    bundled = here.parent / "agent_policy.yaml"
+    if bundled.is_file():
+        return str(bundled)
     return ""
 
 
