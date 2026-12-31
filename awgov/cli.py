@@ -46,9 +46,19 @@ def _exit_for(verdict) -> int:
 def _cmd_check(args) -> int:
     tool = args.tool
     tool_input: dict = {}
-    if tool in SHELL_TOOLS:
+    if getattr(args, "input", ""):
+        try:
+            parsed_in = json.loads(args.input)
+        except ValueError as exc:
+            print(f"awgov check: invalid --input JSON: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(parsed_in, dict):
+            print("awgov check: --input must be a JSON object", file=sys.stderr)
+            return 2
+        tool_input.update(parsed_in)
+    if tool in SHELL_TOOLS and (args.command or "command" not in tool_input):
         tool_input["command"] = args.command or ""
-    elif tool in EDIT_TOOLS:
+    elif tool in EDIT_TOOLS and (args.path or "file_path" not in tool_input):
         tool_input["file_path"] = args.path or ""
     payload = {
         "tool_name": tool,
@@ -270,6 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--tool", default="Bash")
     check.add_argument("--command", default="")
     check.add_argument("--path", default="")
+    check.add_argument("--input", default="", help="JSON object for tool_input")
     check.add_argument("--principal", default="owner-tty")
     check.add_argument("--cwd", default="")
     check.set_defaults(func=_cmd_check)

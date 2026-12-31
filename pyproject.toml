@@ -25,3 +25,6 @@ Issues = "https://github.com/Aitherium/awgov/issues"
 
 [tool.setuptools]
 packages = ["awgov"]
+
+[tool.setuptools.package-data]
+awgov = ["agent_policy.yaml"]

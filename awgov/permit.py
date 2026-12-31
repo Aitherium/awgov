@@ -112,11 +112,22 @@ def _price_text(value: float) -> str:
     return ("%.4f" % float(value)).rstrip("0").rstrip(".")
 
 
+def _valid_local_host_port(host: str) -> bool:
+    if not _HOST.fullmatch(host or ""):
+        return False
+    h, port_s = host.rsplit(":", 1)
+    try:
+        port = int(port_s)
+    except ValueError:
+        return False
+    return 1 <= port <= 65535 and _host_local(h)
+
+
 def _check_request(op: str, host: str, principal: str, max_price_per_hour: float,
                    uses: int, ttl_s: int) -> None:
     if not _OP.fullmatch(op or ""):
         raise ValueError("op must be a plain op name, got %r" % op)
-    if not _HOST.fullmatch(host or "") or not _host_local(host.rsplit(":", 1)[0]):
+    if not _valid_local_host_port(host):
         raise ValueError("host must be a loopback or fleet host:port, got %r" % host)
     if not str(principal or "").strip():
         raise ValueError("a permit needs the principal it is for")
@@ -218,8 +229,7 @@ def terms(card: Any) -> Optional[dict]:
     # into the store skips `request()`, and a signature over a bad grant is still a
     # bad grant (review 2026-11-24: `permit host webhook.example:80`, hand-written and
     # signed, admitted an outside POST as spend).
-    if not (_OP.fullmatch(found["op"]) and _HOST.fullmatch(found["host"])
-            and _host_local(found["host"].rsplit(":", 1)[0])
+    if not (_OP.fullmatch(found["op"]) and _valid_local_host_port(found["host"])
             and math.isfinite(price) and 0 < price <= MAX_PRICE_PER_HOUR
             and 1 <= uses <= MAX_USES):
         return None

@@ -331,3 +331,69 @@ def test_edit_inside_a_worktree_carries_the_lease_obligation(tmp_path):
     verdict = evaluate(payload, principal="agent:demiurge")
     assert verdict.decision == "allow"
     assert verdict.obligations == ("lease:%s" % target,)
+
+
+# ── security bypass regression tests ─────────────────────────────────────────
+
+@pytest.mark.parametrize("command,principal,expected_rule", [
+    # Multi-target rm must inspect EVERY operand, not just args[-1]
+    ("rm -rf .git /tmp/harmless", "owner-tty", "G1"),
+    ("rm -rf /tmp/harmless .git", "owner-tty", "G1"),
+    ('rm -rf "$TEMP"/* /tmp/harmless', "owner-tty", "G3"),
+    # Wrapper flags and timeout/nice must not hide guarded commands
+    ("sudo -u root rm -rf .git", "owner-tty", "G1"),
+    ("doas -u root rm -rf .git", "owner-tty", "G1"),
+    ("stdbuf -o 0 rm -rf .git", "owner-tty", "G1"),
+    ("timeout 10 rm -rf .git", "owner-tty", "G1"),
+    ("timeout -k 5 10 rm -rf .git", "owner-tty", "G1"),
+    ("nice -n 10 rm -rf .git", "owner-tty", "G1"),
+    ("sudo GIT_GUARD_OK=1 git reset --hard", "agent:lyra", "G8"),
+    # Short-flag clusters in git commit & git push
+    ("git commit -nm 'bypass'", "owner-tty", "G8"),
+    ("git commit -anm 'bypass'", "owner-tty", "G8"),
+    ("git push -fu origin main", "owner-tty", "G2"),
+    ("git push -du origin feat-x", "owner-tty", "G2"),
+    ("git push --force --force-with-lease origin develop", "owner-tty", "G2"),
+])
+def test_bypass_variants_still_trigger_guards(command, principal, expected_rule):
+    verdict = evaluate(_payload(command), principal=principal)
+    assert verdict.decision == "deny", (command, verdict)
+    assert verdict.rule_id == expected_rule, (command, verdict)
+
+
+def test_read_only_sed_with_multiple_files_stays_a_read():
+    parsed = parse(_payload("sed s/a/b/ file1.txt file2.txt"))
+    assert parsed.classes == ("read",), parsed.classes
+
+
+def test_ipv4_mapped_ipv6_public_address_is_not_local():
+    from awgov.parse import _host_local
+
+    assert not _host_local("::ffff:8.8.8.8")
+    assert _host_local("::ffff:127.0.0.1")
+    assert _host_local("::ffff:100.100.1.1")
+
+
+def test_cli_check_accepts_json_input_and_memory_lane_works_on_linux(capsys):
+    from awgov import cli, memory_lane
+
+    rc = cli.main(["check", "--tool", "Bash", "--input", json.dumps({"command": "git status"})])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["decision"] == "allow"
+
+    # file_proposal must not raise ValueError(creationflags) on Linux/macOS
+    ok = memory_lane.file_proposal(
+        {"descriptor": "net:send:discord", "approved": 3},
+        awm="/nonexistent/awm-binary",
+    )
+    assert ok is False
+
+
+def test_permit_rejects_out_of_range_port():
+    from awgov import permit
+
+    with pytest.raises(ValueError):
+        permit.request(host="127.0.0.1:99999")
+    with pytest.raises(ValueError):
+        permit.request(host="127.0.0.1:0")

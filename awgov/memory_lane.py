@@ -99,12 +99,13 @@ def file_proposal(proposal: dict, awm: Optional[str] = None) -> bool:
     key = "grant-proposal:%s" % proposal["descriptor"]
     value = "%s (%d approvals, 0 denials) -- candidate grant for agent_policy.yaml" % (
         proposal["descriptor"], proposal["approved"])
+    run_kwargs = {"creationflags": _CREATE_NO_WINDOW} if os.name == "nt" else {}
     try:
         proc = subprocess.run(
             [awm or "awm", "remember", "--scope", SCOPE, "--key", key,
              "--value", value],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=30, creationflags=_CREATE_NO_WINDOW)
+            timeout=30, **run_kwargs)
     except (OSError, subprocess.TimeoutExpired):
         return False
     return proc.returncode == 0

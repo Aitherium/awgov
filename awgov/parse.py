@@ -265,9 +265,101 @@ def _is_code_heredoc(text: str, op_index: int) -> str:
     return program if program in _INTERPRETERS else ""
 
 
+_SUDO_VAL_FLAGS = frozenset({
+    "-u", "-g", "-C", "-h", "-p", "-r", "-t", "-T", "-U", "-D",
+    "--user", "--group", "--host", "--prompt", "--chdir", "--close-from",
+})
+_DOAS_VAL_FLAGS = frozenset({"-u", "-C"})
+_STDBUF_VAL_FLAGS = frozenset({"-i", "-o", "-e", "--input", "--output", "--error"})
+_TIMEOUT_VAL_FLAGS = frozenset({"-k", "-s", "--kill-after", "--signal"})
+_NICE_VAL_FLAGS = frozenset({"-n", "--adjustment"})
+
+
+def _skip_wrapper_args(base: str, tokens: list[str], i: int) -> tuple[int, list[tuple[str, str]]]:
+    """Advance `i` past wrapper flags (and duration for `timeout`), returning `(new_i, assigns)`."""
+    n = len(tokens)
+    assigns: list[tuple[str, str]] = []
+    if base == "env":
+        while i < n and (tokens[i].startswith("-") or _ASSIGN.match(tokens[i])):
+            if tokens[i] == "--":
+                i += 1
+                break
+            if tokens[i] in ("-u", "--unset", "-C", "--chdir") and i + 1 < n:
+                i += 2
+            elif _ASSIGN.match(tokens[i]):
+                name, _, val = tokens[i].partition("=")
+                assigns.append((name, val))
+                i += 1
+            else:
+                i += 1
+        return i, assigns
+    if base == "sudo":
+        while i < n and (tokens[i].startswith("-") or _ASSIGN.match(tokens[i])):
+            if tokens[i] == "--":
+                i += 1
+                break
+            if tokens[i] in _SUDO_VAL_FLAGS and i + 1 < n:
+                i += 2
+            elif _ASSIGN.match(tokens[i]):
+                name, _, val = tokens[i].partition("=")
+                assigns.append((name, val))
+                i += 1
+            else:
+                i += 1
+        return i, assigns
+    if base == "doas":
+        while i < n and tokens[i].startswith("-"):
+            if tokens[i] == "--":
+                i += 1
+                break
+            if tokens[i] in _DOAS_VAL_FLAGS and i + 1 < n:
+                i += 2
+            else:
+                i += 1
+        return i, assigns
+    if base == "stdbuf":
+        while i < n and tokens[i].startswith("-"):
+            if tokens[i] == "--":
+                i += 1
+                break
+            if tokens[i] in _STDBUF_VAL_FLAGS and i + 1 < n:
+                i += 2
+            else:
+                i += 1
+        return i, assigns
+    if base == "timeout":
+        while i < n and tokens[i].startswith("-"):
+            if tokens[i] == "--":
+                i += 1
+                break
+            if tokens[i] in _TIMEOUT_VAL_FLAGS and i + 1 < n:
+                i += 2
+            else:
+                i += 1
+        if i < n:
+            i += 1  # duration operand (e.g. 30, 10s, 5m)
+        return i, assigns
+    if base == "nice":
+        while i < n and tokens[i].startswith("-"):
+            if tokens[i] == "--":
+                i += 1
+                break
+            if tokens[i] in _NICE_VAL_FLAGS and i + 1 < n:
+                i += 2
+            else:
+                i += 1
+        return i, assigns
+    while i < n and tokens[i].startswith("-"):
+        if tokens[i] == "--":
+            i += 1
+            break
+        i += 1
+    return i, assigns
+
+
 def _program_at(tokens: list[str]) -> tuple[str, int]:
     """(program, its index): the program a command line runs, past assignments and
-    `sudo`/`env` wrappers; ("", len) when there is none."""
+    `sudo`/`env`/`timeout`/`nice` wrappers; ("", len) when there is none."""
     i, n = 0, len(tokens)
     while i < n:
         token = tokens[i]
@@ -275,15 +367,8 @@ def _program_at(tokens: list[str]) -> tuple[str, int]:
             i += 1
             continue
         base = _base(token)
-        if base == "env":
-            i += 1
-            while i < n and (tokens[i].startswith("-") or _ASSIGN.match(tokens[i])):
-                i += 1
-            continue
-        if base in _WRAP_PREFIX:
-            i += 1
-            while i < n and tokens[i].startswith("-"):
-                i += 1
+        if base in ("env", "timeout", "nice") or base in _WRAP_PREFIX:
+            i, _ = _skip_wrapper_args(base, tokens, i + 1)
             continue
         return base, i
     return "", n
@@ -511,21 +596,103 @@ def _edit_step(target: str, raw: str, cwd: str, config: dict | None,
                 path_cls=cls, assignments=tuple(assignments))
 
 
+_DELETE_BINS = frozenset({"rm", "rmdir", "unlink", "del", "erase", "rd", "ri", "remove-item"})
+
+
+def _rm_flags_and_targets(args: list[str]) -> tuple[bool, bool, list[str], tuple[str, ...]]:
+    """Parse recursive/force flags and EVERY target operand for rm/remove-item."""
+    recursive = False
+    force = False
+    targets: list[str] = []
+    low_args = [a.lower() for a in args]
+    after_dd = False
+    for a, la in zip(args, low_args, strict=True):
+        if not after_dd and a == "--":
+            after_dd = True
+            continue
+        if not after_dd and a.startswith("-") and a != "-":
+            if la in ("-r", "-rf", "-fr", "-recurse", "--recursive") or (
+                not la.startswith("--") and "r" in la[1:]
+            ):
+                recursive = True
+            if la in ("-f", "-force", "--force", "-rf", "-fr", "/f") or (
+                not la.startswith("--") and "f" in la[1:]
+            ):
+                force = True
+            continue
+        if not after_dd and la.startswith("/") and len(la) == 2 and la in ("/f", "/s", "/q"):
+            if la == "/f":
+                force = True
+            if la == "/s":
+                recursive = True
+            continue
+        targets.append(a)
+    return recursive, force, targets, tuple(low_args)
+
+
+def _delete_step(
+    target: str,
+    raw: str,
+    argv: list[str],
+    cwd: str,
+    config: dict | None,
+    assignments: list[tuple[str, str]],
+    *,
+    recursive: bool,
+    force: bool,
+    flags: tuple[str, ...],
+) -> Step:
+    resolved = expand_path(target, cwd) if target else ""
+    path_cls = _delete_class(resolved, cwd, config) if resolved else "path"
+    return _make(
+        "fs.delete",
+        raw,
+        argv,
+        cwd,
+        f"fs:delete:{path_cls}",
+        target=target,
+        resolved=resolved,
+        recursive=recursive,
+        force=force,
+        glob=("*" in target or "?" in target),
+        path_cls=path_cls,
+        flags=flags,
+        ambiguous_var=_has_unresolved_var(target),
+        assignments=tuple(assignments),
+    )
+
+
 def _extra_edits(argv: list[str], raw: str, cwd: str, config: dict | None,
                  assignments: list[tuple[str, str]]) -> list[Step]:
-    """fs.edit steps beyond the primary one `_classify` already produced.
+    """fs.edit and fs.delete steps beyond the primary one `_classify` already produced.
 
-    `tee` writes every target; `sed -i` with several files writes each. The first
-    target is the primary step, so only the remainder is returned here.
+    `tee` writes every target; `sed -i` with several files writes each; `rm` deletes
+    every operand (otherwise `rm -rf .git /tmp/harmless` hides `.git` in arg 1).
+    The first target is the primary step, so only the remainder is returned here.
     """
     base = _base(argv[0]) if argv else ""
     if base == "tee":
         targets = _tee_targets(argv[1:])[1:]
-    elif base == "sed":
+        return [_edit_step(t, raw, cwd, config, assignments) for t in targets]
+    if base == "sed":
+        in_place = any(
+            a == "-i" or a.startswith("-i") or a.startswith("--in-place")
+            for a in (x.lower() for x in argv[1:])
+        )
+        if not in_place:
+            return []
         targets = _sed_files(argv[1:])[1:]
-    else:
-        return []
-    return [_edit_step(t, raw, cwd, config, assignments) for t in targets]
+        return [_edit_step(t, raw, cwd, config, assignments) for t in targets]
+    if base in _DELETE_BINS:
+        recursive, force, targets, flags = _rm_flags_and_targets(argv[1:])
+        return [
+            _delete_step(
+                t, raw, argv, cwd, config, assignments,
+                recursive=recursive, force=force, flags=flags,
+            )
+            for t in targets[1:]
+        ]
+    return []
 
 
 def _split_tokens(text: str, powershell: bool) -> list[str]:
@@ -885,22 +1052,10 @@ def _resolve_wrappers(argv: list[str]) -> tuple[list[str], str | None, list[tupl
     env_assigns: list[tuple[str, str]] = []
     while argv:
         a = _base(argv[0])
-        if a == "env":
-            argv = argv[1:]
-            while argv and (argv[0].startswith("-") or _ASSIGN.match(argv[0])):
-                if argv[0] in ("-u", "--unset", "-C", "--chdir") and len(argv) > 1:
-                    argv = argv[2:]
-                elif _ASSIGN.match(argv[0]):
-                    name, _, val = argv[0].partition("=")
-                    env_assigns.append((name, val))
-                    argv = argv[1:]
-                else:
-                    argv = argv[1:]
-            continue
-        if a in _WRAP_PREFIX:
-            argv = argv[1:]
-            while argv and argv[0].startswith("-"):
-                argv = argv[1:]
+        if a in ("env", "timeout", "nice") or a in _WRAP_PREFIX:
+            next_i, assigns = _skip_wrapper_args(a, argv, 1)
+            env_assigns.extend(assigns)
+            argv = argv[next_i:]
             continue
         if a == "wsl":
             low = {t.rstrip(")").lower() for t in argv[1:]}
@@ -1347,21 +1502,13 @@ def _classify(
         return _make("read", raw, argv, cwd, "read:find", target=target, resolved=resolved,
                      assignments=tuple(assignments))
 
-    if base in ("rm", "rmdir", "unlink", "del", "erase", "rd", "ri", "remove-item"):
-        recursive = any(a in ("-r", "-rf", "-fr", "-recurse", "--recursive") or
-                        (a.startswith("-") and not a.startswith("--") and "r" in a[1:])
-                        for a in low_args)
-        force = any(a in ("-f", "-force", "--force", "-rf", "-fr", "/f") for a in low_args)
-        target = args[-1] if args else ""
-        if target.startswith("-"):
-            target = _first_nonflag(args)
-        resolved = expand_path(target, cwd) if target else ""
-        path_cls = _delete_class(resolved, cwd, config) if resolved else "path"
-        return _make("fs.delete", raw, argv, cwd, f"fs:delete:{path_cls}", target=target,
-                     resolved=resolved, recursive=recursive, force=force,
-                     glob=("*" in target or "?" in target), path_cls=path_cls,
-                     flags=tuple(low_args), ambiguous_var=_has_unresolved_var(target),
-                     assignments=tuple(assignments))
+    if base in _DELETE_BINS:
+        recursive, force, targets, flags = _rm_flags_and_targets(args)
+        target = targets[0] if targets else ""
+        return _delete_step(
+            target, raw, argv, cwd, config, assignments,
+            recursive=recursive, force=force, flags=flags,
+        )
 
     if base in ("cd", "chdir", "pushd", "set-location", "sl"):
         target = args[0] if args else ""
@@ -1376,7 +1523,7 @@ def _classify(
         if gsub == "push":
             return _git_push(gargv, raw, gcwd, assignments, config)
         if gsub == "commit":
-            kind = "no-verify" if ("--no-verify" in glow or "-n" in glow) else "commit"
+            kind = "no-verify" if _git_commit_no_verify(gargs[1:]) else "commit"
             return _make("git.commit", raw, gargv, gcwd, "git:commit", kind=kind,
                          flags=tuple(glow), assignments=tuple(assignments))
         if gsub in _GIT_RAW:
@@ -1568,18 +1715,83 @@ def _classify_xargs(argv: list[str], raw: str, cwd: str,
     return step
 
 
+_GIT_COMMIT_VAL_FLAGS = frozenset({
+    "-m", "-F", "-C", "-c", "-t", "-S", "-u",
+    "--message", "--file", "--reuse-message", "--reedit-message", "--template",
+    "--author", "--date", "--cleanup", "--fixup", "--squash", "--pathspec-from-file",
+})
+
+
+def _git_commit_no_verify(args: list[str]) -> bool:
+    """True when git commit passes --no-verify or -n (including short clusters like -nm / -anm)."""
+    i, n = 0, len(args)
+    while i < n:
+        a = args[i]
+        if a == "--":
+            break
+        if a == "--no-verify":
+            return True
+        if a in _GIT_COMMIT_VAL_FLAGS:
+            i += 2
+            continue
+        if a.startswith("-") and not a.startswith("--") and len(a) > 1:
+            # Stop scanning a short cluster once a value-taking short option appears
+            for ch in a[1:]:
+                if ch == "n":
+                    return True
+                if ch in "mFCctSu":
+                    break
+        i += 1
+    return False
+
+
 def _git_push(argv: list[str], raw: str, cwd: str,
               assignments: list[tuple[str, str]], config: dict | None) -> Step:
     args = list(argv[2:])
-    flags = tuple(a.lower() for a in args if a.startswith("-"))
-    nonflags = [a for a in args if not a.startswith("-")]
+    flags_list: list[str] = []
+    nonflags: list[str] = []
+    explicit_force = False
+    delete = False
+    mirror = False
+    after_dd = False
+    i, n = 0, len(args)
+    while i < n:
+        a = args[i]
+        if not after_dd and a == "--":
+            after_dd = True
+            i += 1
+            continue
+        if not after_dd and a.startswith("-") and a != "-":
+            la = a.lower()
+            flags_list.append(la)
+            if la in ("-f", "--force"):
+                explicit_force = True
+            elif la in ("-d", "--delete"):
+                delete = True
+            elif la == "--mirror":
+                mirror = True
+            elif la.startswith("--force-with-lease") or la.startswith("--force-if-includes"):
+                pass
+            elif la in ("-o", "--push-option", "--repo", "--receive-pack", "--exec") and i + 1 < n:
+                i += 2
+                continue
+            elif not la.startswith("--") and len(a) > 2:
+                # Short flag cluster (e.g. -fu, -du); stop at -o which consumes remainder
+                for ch in a[1:]:
+                    if ch == "f":
+                        explicit_force = True
+                    elif ch == "d":
+                        delete = True
+                    elif ch == "o":
+                        break
+            i += 1
+            continue
+        nonflags.append(a)
+        i += 1
+    flags = tuple(flags_list)
     refspecs = nonflags[1:] if nonflags else []
-    force = any(f in ("-f", "--force") for f in flags)
-    if any(f.startswith("--force-with-lease") or f.startswith("--force-if-includes")
-           for f in flags):
-        force = False
-    mirror = "--mirror" in flags
-    delete = any(f in ("-d", "--delete") for f in flags)
+    # Explicit -f/--force always forces even if --force-with-lease was also passed.
+    force = explicit_force
     protected = False
     empty_var = False
     for rs in refspecs:
@@ -1740,6 +1952,7 @@ def _classify_kill(base: str, argv: list[str], raw: str, cwd: str,
 #: never leaves the machine is not an external send.
 _FLEET_SUFFIXES = (".internal", ".local", ".lan", ".home.arpa", ".localhost")
 _FLEET_DOMAINS = ("aitherium.com", "aither.os")
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
 
 def _host_local(host: str) -> bool:
@@ -1766,7 +1979,9 @@ def _host_local(host: str) -> bool:
             addr = ipaddress.ip_address(h.split("%", 1)[0])
     except ValueError:
         return h.endswith(_FLEET_SUFFIXES)
-    if addr.version == 4 and addr in ipaddress.ip_network("100.64.0.0/10"):
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if addr.version == 4 and addr in _CGNAT:
         return True  # carrier-grade NAT: the tailnet/mesh range
     return (addr.is_loopback or addr.is_private or addr.is_link_local
             or addr.is_unspecified)
